@@ -1,50 +1,149 @@
-# EventHive · PostgreSQL event booking reports
+# EventHive Event Booking System
 
-EventHive tracks who organizes an event, who books tickets, and how much each event earns. A single booking can reserve several seats. A cancellation releases those seats while keeping the original booking in the history.
+## Project Overview
+EventHive is a PostgreSQL database project for an event management and ticket booking platform.  
+It stores users (attendees and organizers), events, and bookings, and answers practical questions such as full booking history, which events have never been booked, which upcoming tech events still have available seats, and how much revenue popular events have earned.
 
-[View the ERD on DrawSQL](https://drawsql.app/teams/mohammad-mohiuddin/diagrams/eventhive-erd) · [Read the four SQL reports](queries.sql)
+The project demonstrates relational database design (primary keys, foreign keys, constraints, and business rules) together with the four core SQL query types: joins, existence checks, filtering, and grouping.
 
-## Database design
+---
 
-Each table has an `id` primary key and two timestamps, `created_at` and `updated_at`. All fields are required.
+## Design Considerations
+- The database has three tables: `users`, `events`, and `bookings`.
+- Both `attendee` and `organizer` roles can book tickets, while an organizer can only book tickets for events run by someone else.
+- A user can book the same event more than once, and one event can be booked by many users.
+- A booking reserves at least one ticket and keeps its `total_price` snapshot as calculated at the time of booking (`tickets_booked * price`). Later ticket price changes do not affect earlier bookings.
+- A confirmed booking reduces `available_seats` by the number of tickets booked (rejecting bookings when seats are insufficient), and cancelling a booking restores those seats while keeping the record in booking history.
+- `available_seats` starts equal to `total_seats` and always stays between `0` and `total_seats`, inclusive.
+- Passwords are stored as hashes, never as plain text.
+- Every table has an `id` primary key and automatically populated `created_at` and `updated_at` timestamps, with `updated_at` refreshed whenever a row changes.
+- SQL keywords are written in UPPERCASE and every table uses a short alias to keep the queries readable.
 
-| Table | What one row represents | Key rules |
-| --- | --- | --- |
-| `users` | One account | Email is unique. The password field holds a hash. The default role is `attendee`. An `organizer` can also book another organizer’s event. |
-| `events` | One scheduled event | Titles can repeat. Capacity is positive, and availability ranges from zero to capacity. Ticket prices use two decimal places and can be zero. |
-| `bookings` | One reservation by one user for one event | Each booking starts as `confirmed` and reserves at least one ticket. Its stored `total_price` preserves the amount charged at booking time. |
+---
 
-### Relationships
+## Database Tables
 
-| Parent key | Foreign key | Relationship |
-| --- | --- | --- |
-| `users.id` | `events.organizer_id` | An organizer can run zero or more events. Each event has exactly one organizer. |
-| `users.id` | `bookings.attendee_id` | A user can make zero or more bookings. Each booking belongs to one user. |
-| `events.id` | `bookings.event_id` | An event can receive zero or more bookings. Each booking is for one event. |
+### Users Table
+Stores the accounts of people who organize or attend events.
 
-Attendance is many-to-many through `bookings`. A user can book the same event twice, so each reservation has its own ID. The organizer relationship is separate.
+Attributes:
+- `id` (Primary Key, auto-generated)
+- `name` (required)
+- `email` (Unique, required)
+- `password` (required, hashed)
+- `role` (`attendee` or `organizer`, default `attendee`, required)
+- `created_at`, `updated_at`
 
-## Run the reports
+---
 
-Open [queries.sql](queries.sql) in Beekeeper Studio or another PostgreSQL client connected to a populated EventHive database. Run the four labeled statements in order. The file contains read-only reports and assumes the three tables already exist.
+### Events Table
+Stores the scheduled events created by organizers.
 
-The [assignment sample data and expected results](https://github.com/Apollo-Level2-Web-Dev/B8A3/blob/main/QUERY.md) use 5 users, 7 events and 15 bookings. The sample seat counts already reflect those bookings.
+Attributes:
+- `id` (Primary Key, auto-generated)
+- `title` (required, not unique because different events can share a title)
+- `description` (required)
+- `category` (required)
+- `date` (required, date and time with timezone)
+- `location` (required)
+- `total_seats` (required, greater than 0)
+- `available_seats` (required, between 0 and `total_seats`, starts equal to `total_seats`)
+- `price` (required, 0 or more, two decimal places)
+- `organizer_id` (Foreign Key referencing `users.id`, required)
+- `created_at`, `updated_at`
 
-| Report | How it works | Sample result |
-| --- | --- | --- |
-| 1. Booking history | Two `INNER JOIN` clauses match each booking to its attendee and event. The report includes cancellations and sorts by booking ID. | 15 rows, including 3 cancellations |
-| 2. Events with no booking history | `NOT EXISTS` checks for any booking, including a cancelled one. Results are ordered by event ID. | 103 and 105 |
-| 3. Available tech events | `WHERE` and `AND` require a tech event with a free seat starting at or after 9 AM in Dhaka on 1 February 2027. Start time comes first, then event ID. | 103, then 101 |
-| 4. Ticket sales and revenue | `WHERE` keeps confirmed bookings. Grouping by event ID and title separates events with identical names. `HAVING` keeps groups with at least three bookings. | 101, 107, then 104 |
+---
 
-### Why booking counts and ticket totals differ
+### Bookings Table
+Stores every ticket reservation made by a user for an event. It links `users` and `events`.
 
-Event 102 sold five tickets across two confirmed bookings. It falls below the three-booking threshold. The report uses `COUNT(b.id)` for bookings and `SUM(b.tickets_booked)` for tickets.
+Attributes:
+- `id` (Primary Key, auto-generated)
+- `event_id` (Foreign Key referencing `events.id`, required)
+- `attendee_id` (Foreign Key referencing `users.id`, required)
+- `tickets_booked` (required, at least 1)
+- `total_price` (required, 0 or more, two decimal places, fixed at booking time)
+- `status` (`confirmed` or `cancelled`, default `confirmed`, required)
+- `created_at`, `updated_at`
 
-| Event ID | Title | Confirmed bookings | Tickets sold | Revenue (BDT) |
-| ---: | --- | ---: | ---: | ---: |
-| 101 | SQL Bootcamp | 3 | 6 | 3,000.00 |
-| 107 | Photo Walk | 3 | 5 | 3,000.00 |
-| 104 | SQL Bootcamp | 4 | 6 | 1,950.00 |
+---
 
-Event 104 sold three tickets at BDT 300 and three at BDT 350. Summing the stored booking totals gives BDT 1,950. Using the current price for all six tickets would overstate revenue by BDT 150. When revenues tie, the smaller event ID comes first.
+## Table Relationships
+
+| Relationship | Forward | Reverse | Meaning |
+|---|:---:|:---:|---|
+| User → Events | 1:N | N:1 | An organizer can run zero or more events. Each event has one organizer. |
+| User → Bookings | 1:N | N:1 | A user can make zero or more bookings. Each booking belongs to one user. |
+| Event → Bookings | 1:N | N:1 | An event can receive zero or more bookings. Each booking is for one event. |
+| Users ↔ Events (Attendance) | M:N | M:N | A user can attend many events and an event can have many attendees. The `bookings` table sits in the middle and stores booking details such as ticket quantity, total price, and status. The organizer relationship is separate. |
+
+---
+
+## ERD
+[EventHive ERD on DrawSQL](https://drawsql.app/teams/mohammad-mohiuddin/diagrams/eventhive-erd)
+
+---
+
+## queries.sql Explanation
+
+All four queries are written in [queries.sql](queries.sql), in order, and each one is labelled with a comment.
+
+---
+
+### Query 1: INNER JOIN
+Requirement:  
+Return the booking ID, attendee's name, event ID, event title, ticket quantity, original booking total, and status for every booking, including cancelled bookings, ordered by booking ID ascending.
+
+Explanation:  
+The `bookings` table is joined to `users` through `attendee_id` and to `events` through `event_id`, both using `INNER JOIN`.  
+Because every booking references a valid user and a valid event via foreign keys, all bookings (both `confirmed` and `cancelled`) are returned, sorted by `b.id ASC`.
+
+---
+
+### Query 2: NOT EXISTS
+Requirement:  
+Find events that have never received a booking (an event with only cancelled bookings still has booking history), returning event ID, title, and category ordered by event ID ascending.
+
+Explanation:  
+For each row in `events`, the correlated subquery checks whether any row in `bookings` references `e.id`, regardless of status.  
+`NOT EXISTS` keeps an event only when no booking record exists at all, and the result is ordered by `e.id ASC`.
+
+---
+
+### Query 3: WHERE
+Requirement:  
+Find events in the `tech` category that have at least one available seat and start on or after 1 February 2027 at 09:00 in Dhaka (`2027-02-01 09:00:00+06`), sorted by start time and then event ID ascending.
+
+Explanation:  
+Three conditions are combined with `WHERE` and `AND`: `e.category = 'tech'`, `e.available_seats > 0`, and `e.date >= '2027-02-01 09:00:00+06'`.  
+Events that are sold out, in other categories, or start before the fixed cutoff are filtered out. The result is ordered by `e.date ASC, e.id ASC`.
+
+---
+
+### Query 4: GROUP BY and HAVING
+Requirement:  
+Report only events with more than two confirmed bookings, showing event ID, title, number of confirmed bookings, total tickets sold, and revenue from confirmed bookings, keeping events with the same title separate, sorted by highest revenue first and then smaller event ID first.
+
+Explanation:  
+`WHERE b.status = 'confirmed'` filters out cancelled bookings before grouping.  
+`GROUP BY e.id, e.title` creates one group per event so two events with the same title are not merged.  
+`HAVING COUNT(b.id) > 2` keeps only events with at least three confirmed bookings, while `SUM(b.tickets_booked)` calculates tickets sold and `SUM(b.total_price)` calculates revenue using the stored booking-time totals. Results are ordered by `revenue DESC, e.id ASC`.
+
+---
+
+## Key Features
+- Clean three-table relational design (`users`, `events`, `bookings`) with proper keys and constraints
+- Price snapshot stored in `bookings.total_price` at booking time
+- Seat availability tracking with cancellation support that preserves booking history
+- Use of `INNER JOIN`, `NOT EXISTS`, `WHERE`, `GROUP BY`, `HAVING`, `COUNT`, and `SUM`
+- Queries verified in PostgreSQL against the assignment sample dataset (5 users, 7 events, 15 bookings)
+
+---
+
+## Viva Video
+Coming soon
+
+---
+
+## Conclusion
+EventHive demonstrates how an event booking platform can be modelled with three related tables and queried using joins, existence checks, filtering, and grouped revenue reports in PostgreSQL.
