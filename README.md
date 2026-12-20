@@ -141,7 +141,7 @@ Explanation:
 ---
 
 ## Viva Video
-Coming soon
+[EventHive PostgreSQL Viva Playlist (Questions 1–4)](https://www.youtube.com/playlist?list=PLXufiqsdD2js)
 
 ---
 
